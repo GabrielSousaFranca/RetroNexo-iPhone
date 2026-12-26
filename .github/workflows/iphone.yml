@@ -1,0 +1,87 @@
+name: RetroHub para iPhone
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "projeto.zip"
+      - ".github/workflows/iphone.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone
+  cancel-in-progress: true
+
+jobs:
+  montar:
+    name: Montar o app
+    runs-on: macos-15
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Abrir o projeto
+        run: unzip -q projeto.zip -d projeto
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-2.2.21
+
+      - name: Criar o app do iPhone
+        run: bash projeto/ferramentas/montar.sh aparelho
+
+      - name: Guardar o app
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroHub-iPhone
+          path: projeto/saida/RetroHub.ipa
+
+      - name: Testar em um iPhone simulado
+        id: teste
+        continue-on-error: true
+        run: bash projeto/ferramentas/montar.sh simulador
+
+      - name: Guardar a foto do teste
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Teste
+          path: |
+            projeto/saida/foto-do-teste.png
+            projeto/registros
+          if-no-files-found: ignore
+
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            if [ -f projeto/saida/RetroHub.ipa ]; then
+              echo "## O app ficou pronto"
+              echo "Baixe **RetroHub-iPhone** no fim desta página."
+              if [ "${{ steps.teste.outcome }}" = "success" ]; then
+                echo "O teste no iPhone simulado passou."
+              else
+                echo "O teste no iPhone simulado falhou. Copie o texto abaixo para o Claude."
+              fi
+            else
+              echo "## Não deu certo"
+              echo "Copie o texto abaixo para o Claude."
+            fi
+            if [ "${{ steps.teste.outcome }}" != "success" ]; then
+              echo '```'
+              grep -hE '^e: |error:|undefined symbol|Undefined symbols|referenced from|FAILURE|What went wrong|Could not|Exception|FAILED' -A3 projeto/registros/*.log | head -120
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
